@@ -1,0 +1,5 @@
+cmd nella barra sopra
+e poi esegui con il comando sottostante
+
+python manutenzione.py
+ 
