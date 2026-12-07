@@ -335,12 +335,30 @@ with tab1:
                     st.progress(perc)
 
 with tab2:
-    st.subheader("🛠️ Libretto Tagliandi")
-    if not storico_df.empty:
-        m_map = dict(zip(mezzi_df["id_mezzo"], mezzi_df["nome_mezzo"]))
-        vis_s = storico_df.copy()
-        vis_s["Mezzo"] = vis_s["id_mezzo"].apply(pulisci_numero).astype(int).map(m_map)
-        st.dataframe(vis_s[["data_intervento", "Mezzo", "nome_intervento", "km_mezzo", "costo", "note"]], use_container_width=True, hide_index=True)
+        with st.expander("➕ Registra lavoro manuale"):
+        if not mezzi_df.empty:
+            m_nomi = dict(zip(mezzi_df["nome_mezzo"], mezzi_df["id_mezzo"]))
+            m_scelto = st.selectbox("Mezzo:", list(m_nomi.keys()))
+            d_scelta = st.date_input("Data:", value=date.today())
+            lavoro = st.text_input("Descrizione lavoro:")
+            km_lav = st.number_input("Km al momento:", min_value=0.0, value=float(mezzi_df[mezzi_df["nome_mezzo"] == m_scelto]["km_totali"].iloc[0]))
+            costo_lav = st.number_input("Costo (€):", min_value=0.0, step=5.0)
+            note_lav = st.text_input("Note:")
+            if st.button("Salva nel Libretto", type="primary"):
+                if lavoro.strip():
+                    nuovo_id_s = int(storico_df["id_storico"].apply(pulisci_numero).max() + 1) if not storico_df.empty else 1
+                    nuova_riga = pd.DataFrame([{
+                        "id_storico": nuovo_id_s, "id_mezzo": m_nomi[m_scelto],
+                        "data_intervento": d_scelta.strftime("%Y-%m-%d"),
+                        "nome_intervento": lavoro.strip(), "km_mezzo": km_lav,
+                        "costo": costo_lav, "note": note_lav
+                    }])
+                    storico_df = pd.concat([storico_df, nuova_riga], ignore_index=True)
+                    salva_foglio("Storico", storico_df)
+                    st.rerun()
+        else:
+            st.warning("⚠️ Nessun mezzo caricato. Verifica che l'URL di Google Apps Script nei Secrets sia corretto e accessibile a 'Chiunque'.")
+
 
     with st.expander("➕ Registra lavoro manuale"):
         m_nomi = dict(zip(mezzi_df["nome_mezzo"], mezzi_df["id_mezzo"]))
