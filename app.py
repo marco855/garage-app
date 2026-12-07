@@ -1,6 +1,6 @@
 import streamlit as st
-import pandas as pd
 import requests
+import pandas as pd
 from datetime import datetime, date
 from dateutil.relativedelta import relativedelta
 from garminconnect import Garmin
@@ -13,10 +13,9 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# Leggi credenziali dai Secrets di Streamlit Cloud
 GARMIN_EMAIL = st.secrets["garmin"]["email"]
 GARMIN_PASSWORD = st.secrets["garmin"]["password"]
-WEBAPP_URL = st.secrets["connections"]["gsheets"]["spreadsheet"].strip()
+APPS_SCRIPT_URL = st.secrets["connections"]["gsheets"]["spreadsheet"]
 
 MAPPA_SPORT_BICI = {
     'e_bike_mountain': 'CRAVE',
@@ -36,34 +35,40 @@ SCHEDA_TECNICA_TRACER = """• Modello: Yamaha Tracer 900 GT (Anno 2019)
 • Pneumatico Ant: 120/70 ZR 17 (58W) | Post: 180/55 ZR 17 (73W)
 • Mappatura Valter Palombi: livellato gas, intervento ventola a 100°C (anziché 105°C)"""
 
-# --- CONNESSIONE GOOGLE APPS SCRIPT ---
+# --- FUNZIONI LETTURA/SCRITTURA GOOGLE APPS SCRIPT ---
 def leggi_foglio(nome_foglio, colonne_default):
     try:
-        resp = requests.get(WEBAPP_URL, params={"sheet": nome_foglio}, timeout=20)
-        if resp.status_code == 200:
-            data = resp.json()
-            if not data:
-                return pd.DataFrame(columns=colonne_default)
-            df = pd.DataFrame(data)
-            df = df.dropna(how="all")
-            for col in colonne_default:
-                if col not in df.columns:
-                    df[col] = ""
-            return df[colonne_default]
-    except Exception as e:
-        st.error(f"Errore lettura {nome_foglio}: {e}")
-    return pd.DataFrame(columns=colonne_default)
+        resp = requests.get(APPS_SCRIPT_URL, params={"sheet": nome_foglio}, timeout=15)
+        data = resp.json()
+        if not data:
+            return pd.DataFrame(columns=colonne_default)
+        df = pd.DataFrame(data)
+        for col in colonne_default:
+            if col not in df.columns:
+                df[col] = ""
+        return df[colonne_default]
+    except Exception:
+        return pd.DataFrame(columns=colonne_default)
 
 def salva_foglio(nome_foglio, df):
+    df_clean = df.fillna("")
+    rows = [df_clean.columns.tolist()] + df_clean.values.tolist()
+    requests.post(APPS_SCRIPT_URL, json={"sheet": nome_foglio, "rows": rows}, timeout=15)
+
+def pulisci_numero(val):
+    if pd.isna(val) or val == "":
+        return 0.0
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip()
+    if "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif "," in s:
+        s = s.replace(",", ".")
     try:
-        df_clean = df.fillna("")
-        rows = [df_clean.columns.tolist()] + df_clean.astype(str).values.tolist()
-        payload = {"sheet": nome_foglio, "rows": rows}
-        resp = requests.post(WEBAPP_URL, json=payload, timeout=20)
-        if resp.status_code != 200:
-            st.error(f"Errore salvataggio {nome_foglio}: HTTP {resp.status_code}")
-    except Exception as e:
-        st.error(f"Errore salvataggio {nome_foglio}: {e}")
+        return float(s)
+    except Exception:
+        return 0.0
 
 # --- DEFINIZIONE COLONNE ---
 COLS_MEZZI = [
@@ -195,8 +200,8 @@ def sync_garmin(df_mezzi, df_comp, df_att):
                     "distanza_km": dist,
                     "dislivello_m": disl
                 })
-                df_mezzi.loc[df_mezzi["id_mezzo"] == id_m, "km_totali"] += dist
-                df_comp.loc[df_comp["id_mezzo"] == id_m, "km_accumulati"] += dist
+                df_mezzi.loc[df_mezzi["id_mezzo"] == id_m, "km_totali"] = round(df_mezzi.loc[df_mezzi["id_mezzo"] == id_m, "km_totali"] + dist, 2)
+                df_comp.loc[df_comp["id_mezzo"] == id_m, "km_accumulati"] = round(df_comp.loc[df_comp["id_mezzo"] == id_m, "km_accumulati"] + dist, 2)
                 nuove += 1
 
     if nuove > 0:
@@ -215,11 +220,13 @@ comp_df = leggi_foglio("Componenti", COLS_COMP)
 storico_df = leggi_foglio("Storico", COLS_STORICO)
 att_df = leggi_foglio("Attivita", COLS_ATTIVITA)
 
-# Conversioni numeriche sicure
-for c in ["id_mezzo", "anno"]: mezzi_df[c] = pd.to_numeric(mezzi_df[c], errors='coerce').fillna(0).astype(int)
-for c in ["km_totali", "km_acquisto", "prezzo_acquisto"]: mezzi_df[c] = pd.to_numeric(mezzi_df[c], errors='coerce').fillna(0.0)
-for c in ["id_componente", "id_mezzo", "soglia_km"]: comp_df[c] = pd.to_numeric(comp_df[c], errors='coerce').fillna(0).astype(int)
-comp_df["km_accumulati"] = pd.to_numeric(comp_df["km_accumulati"], errors='coerce').fillna(0.0)
+for c in ["id_mezzo", "anno"]:
+    mezzi_df[c] = mezzi_df[c].apply(pulisci_numero).astype(int)
+for c in ["km_totali", "km_acquisto", "prezzo_acquisto"]:
+    mezzi_df[c] = mezzi_df[c].apply(pulisci_numero)
+for c in ["id_componente", "id_mezzo", "soglia_km"]:
+    comp_df[c] = comp_df[c].apply(pulisci_numero).astype(int)
+comp_df["km_accumulati"] = comp_df["km_accumulati"].apply(pulisci_numero)
 
 # --- INTESTAZIONE & PULSANTE SYNC RAPIDO ---
 col_tit, col_sync = st.columns([2, 1])
@@ -283,8 +290,8 @@ with tab1:
                             if st.button("Salva Km", key=f"s_odo_{id_m}", type="primary", use_container_width=True):
                                 if nuovo_odo >= km_tot:
                                     diff = nuovo_odo - km_tot
-                                    mezzi_df.loc[mezzi_df["id_mezzo"] == id_m, "km_totali"] = nuovo_odo
-                                    comp_df.loc[comp_df["id_mezzo"] == id_m, "km_accumulati"] += diff
+                                    mezzi_df.loc[mezzi_df["id_mezzo"] == id_m, "km_totali"] = round(nuovo_odo, 2)
+                                    comp_df.loc[comp_df["id_mezzo"] == id_m, "km_accumulati"] = round(comp_df.loc[comp_df["id_mezzo"] == id_m, "km_accumulati"] + diff, 2)
                                     salva_foglio("Mezzi", mezzi_df)
                                     salva_foglio("Componenti", comp_df)
                                     st.rerun()
@@ -315,7 +322,7 @@ with tab1:
                             if st.button("Conferma Reset", key=f"rst_{id_c}", type="primary", use_container_width=True):
                                 oggi_str = date.today().strftime("%Y-%m-%d")
                                 comp_df.loc[comp_df["id_componente"] == id_c, ["km_accumulati", "data_ultimo_reset"]] = [0.0, oggi_str]
-                                nuovo_id_s = int(pd.to_numeric(storico_df["id_storico"], errors='coerce').max() + 1) if not storico_df.empty else 1
+                                nuovo_id_s = int(storico_df["id_storico"].apply(pulisci_numero).max() + 1) if not storico_df.empty else 1
                                 nuova_riga_s = pd.DataFrame([{
                                     "id_storico": nuovo_id_s, "id_mezzo": id_m, "data_intervento": oggi_str,
                                     "nome_intervento": c["nome_intervento"], "km_mezzo": km_tot,
@@ -332,7 +339,7 @@ with tab2:
     if not storico_df.empty:
         m_map = dict(zip(mezzi_df["id_mezzo"], mezzi_df["nome_mezzo"]))
         vis_s = storico_df.copy()
-        vis_s["Mezzo"] = pd.to_numeric(vis_s["id_mezzo"], errors='coerce').fillna(0).astype(int).map(m_map)
+        vis_s["Mezzo"] = vis_s["id_mezzo"].apply(pulisci_numero).astype(int).map(m_map)
         st.dataframe(vis_s[["data_intervento", "Mezzo", "nome_intervento", "km_mezzo", "costo", "note"]], use_container_width=True, hide_index=True)
 
     with st.expander("➕ Registra lavoro manuale"):
@@ -345,7 +352,7 @@ with tab2:
         note_lav = st.text_input("Note:")
         if st.button("Salva nel Libretto", type="primary"):
             if lavoro.strip():
-                nuovo_id_s = int(pd.to_numeric(storico_df["id_storico"], errors='coerce').max() + 1) if not storico_df.empty else 1
+                nuovo_id_s = int(storico_df["id_storico"].apply(pulisci_numero).max() + 1) if not storico_df.empty else 1
                 nuova_riga = pd.DataFrame([{
                     "id_storico": nuovo_id_s, "id_mezzo": m_nomi[m_scelto],
                     "data_intervento": d_scelta.strftime("%Y-%m-%d"),
@@ -360,9 +367,9 @@ with tab3:
     st.subheader("📊 Statistiche Bici")
     if not att_df.empty:
         m_map = dict(zip(mezzi_df["id_mezzo"], mezzi_df["nome_mezzo"]))
-        att_df["Bici"] = pd.to_numeric(att_df["id_mezzo"], errors='coerce').fillna(0).astype(int).map(m_map)
-        att_df["distanza_km"] = pd.to_numeric(att_df["distanza_km"], errors='coerce').fillna(0)
-        att_df["dislivello_m"] = pd.to_numeric(att_df["dislivello_m"], errors='coerce').fillna(0)
+        att_df["Bici"] = att_df["id_mezzo"].apply(pulisci_numero).astype(int).map(m_map)
+        att_df["distanza_km"] = att_df["distanza_km"].apply(pulisci_numero)
+        att_df["dislivello_m"] = att_df["dislivello_m"].apply(pulisci_numero)
 
         c1, c2, c3 = st.columns(3)
         c1.metric("Uscite", len(att_df))
@@ -384,7 +391,7 @@ with tab4:
         n_note = st.text_area("Note / Ricambi:")
         if st.form_submit_button("Salva Mezzo", type="primary"):
             if n_nome.strip():
-                nuovo_id = int(mezzi_df["id_mezzo"].max() + 1) if not mezzi_df.empty else 1
+                nuovo_id = int(mezzi_df["id_mezzo"].apply(pulisci_numero).max() + 1) if not mezzi_df.empty else 1
                 nuovo_m = pd.DataFrame([{
                     "id_mezzo": nuovo_id, "nome_mezzo": n_nome.strip(), "tipo_mezzo": n_tipo,
                     "targa": "", "anno": int(n_anno), "km_totali": n_km, "km_acquisto": n_km,
