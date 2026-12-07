@@ -133,21 +133,29 @@ init_dati()
 # --- FUNZIONI UTILI ---
 def get_icona(tipo):
     t = str(tipo).upper()
-    if t == "MOTO": return "🏍️"
-    if t == "AUTO": return "🚗"
+    if t == "MOTO":
+        return "🏍️"
+    if t == "AUTO":
+        return "🚗"
     return "🚲"
 
 def parse_data(d_str):
-    if pd.isna(d_str) or not str(d_str).strip(): return None
-    try: return datetime.strptime(str(d_str)[:10], "%Y-%m-%d").date()
-    except: return None
+    if pd.isna(d_str) or not str(d_str).strip():
+        return None
+    try:
+        return datetime.strptime(str(d_str)[:10], "%Y-%m-%d").date()
+    except Exception:
+        return None
 
 def calcola_scadenza(data_str, label):
     d = parse_data(data_str)
-    if not d: return None, None
+    if not d:
+        return None, None
     gg = (d - date.today()).days
-    if gg < 0: return "rosso", f"{label} SCADUTA il {d.strftime('%d/%m/%Y')}"
-    if gg <= 30: return "giallo", f"{label} scade tra {gg} gg ({d.strftime('%d/%m/%Y')})"
+    if gg < 0:
+        return "rosso", f"{label} SCADUTA il {d.strftime('%d/%m/%Y')}"
+    if gg <= 30:
+        return "giallo", f"{label} scade tra {gg} gg ({d.strftime('%d/%m/%Y')})"
     return "verde", f"{label}: {d.strftime('%d/%m/%Y')}"
 
 # --- SYNC GARMIN ---
@@ -175,10 +183,13 @@ def sync_garmin(df_mezzi, df_comp, df_att):
             gear_list = client.get_activity_gear(act['activityId'])
             for g in (gear_list or []):
                 ng = (g.get('customMakeModel') or g.get('displayName') or '').lower()
-                if 'crave' in ng or 'megamo' in ng: nome_bici = 'CRAVE'
-                elif 'van rysel' in ng: nome_bici = 'VAN RYSEL'
-                elif 'merida' in ng: nome_bici = 'MERIDA'
-        except:
+                if 'crave' in ng or 'megamo' in ng:
+                    nome_bici = 'CRAVE'
+                elif 'van rysel' in ng:
+                    nome_bici = 'VAN RYSEL'
+                elif 'merida' in ng:
+                    nome_bici = 'MERIDA'
+        except Exception:
             pass
 
         if not nome_bici:
@@ -242,8 +253,10 @@ with col_sync:
 for _, m in mezzi_df.iterrows():
     for col_s, lbl in [("scadenza_bollo", "Bollo"), ("scadenza_revisione", "Revisione")]:
         stato, msg = calcola_scadenza(m[col_s], f"{lbl} {m['nome_mezzo']}")
-        if stato == "rosso": st.error(f"📅 {msg}")
-        elif stato == "giallo": st.warning(f"📅 {msg}")
+        if stato == "rosso":
+            st.error(f"📅 {msg}")
+        elif stato == "giallo":
+            st.warning(f"📅 {msg}")
 
 urgenti = comp_df[comp_df["km_accumulati"] >= comp_df["soglia_km"]]
 if not urgenti.empty:
@@ -335,51 +348,36 @@ with tab1:
                     st.progress(perc)
 
 with tab2:
-        with st.expander("➕ Registra lavoro manuale"):
-            if not mezzi_df.empty:
-                m_nomi = dict(zip(mezzi_df["nome_mezzo"], mezzi_df["id_mezzo"]))
-                m_scelto = st.selectbox("Mezzo:", list(m_nomi.keys()))
-                d_scelta = st.date_input("Data:", value=date.today())
-                lavoro = st.text_input("Descrizione lavoro:")
-                km_lav = st.number_input("Km al momento:", min_value=0.0, value=float(mezzi_df[mezzi_df["nome_mezzo"] == m_scelto]["km_totali"].iloc[0]))
-                costo_lav = st.number_input("Costo (€):", min_value=0.0, step=5.0)
-                note_lav = st.text_input("Note:")
-                if st.button("Salva nel Libretto", type="primary"):
-                    if lavoro.strip():
-                        nuovo_id_s = int(storico_df["id_storico"].apply(pulisci_numero).max() + 1) if not storico_df.empty else 1
-                        nuova_riga = pd.DataFrame([{
-                            "id_storico": nuovo_id_s, "id_mezzo": m_nomi[m_scelto],
-                            "data_intervento": d_scelta.strftime("%Y-%m-%d"),
-                            "nome_intervento": lavoro.strip(), "km_mezzo": km_lav,
-                            "costo": costo_lav, "note": note_lav
-                        }])
-                        storico_df = pd.concat([storico_df, nuova_riga], ignore_index=True)
-                        salva_foglio("Storico", storico_df)
-                        st.rerun()
-                else:
-                    st.warning("⚠️ Nessun mezzo caricato. Verifica che l'URL di Google Apps Script nei Secrets sia corretto e accessibile a 'Chiunque'.")
-
+    st.subheader("🛠️ Libretto Tagliandi")
+    if not storico_df.empty:
+        m_map = dict(zip(mezzi_df["id_mezzo"], mezzi_df["nome_mezzo"]))
+        vis_s = storico_df.copy()
+        vis_s["Mezzo"] = vis_s["id_mezzo"].apply(pulisci_numero).astype(int).map(m_map)
+        st.dataframe(vis_s[["data_intervento", "Mezzo", "nome_intervento", "km_mezzo", "costo", "note"]], use_container_width=True, hide_index=True)
 
     with st.expander("➕ Registra lavoro manuale"):
-        m_nomi = dict(zip(mezzi_df["nome_mezzo"], mezzi_df["id_mezzo"]))
-        m_scelto = st.selectbox("Mezzo:", list(m_nomi.keys()))
-        d_scelta = st.date_input("Data:", value=date.today())
-        lavoro = st.text_input("Descrizione lavoro:")
-        km_lav = st.number_input("Km al momento:", min_value=0.0, value=float(mezzi_df[mezzi_df["nome_mezzo"] == m_scelto]["km_totali"].iloc[0]))
-        costo_lav = st.number_input("Costo (€):", min_value=0.0, step=5.0)
-        note_lav = st.text_input("Note:")
-        if st.button("Salva nel Libretto", type="primary"):
-            if lavoro.strip():
-                nuovo_id_s = int(storico_df["id_storico"].apply(pulisci_numero).max() + 1) if not storico_df.empty else 1
-                nuova_riga = pd.DataFrame([{
-                    "id_storico": nuovo_id_s, "id_mezzo": m_nomi[m_scelto],
-                    "data_intervento": d_scelta.strftime("%Y-%m-%d"),
-                    "nome_intervento": lavoro.strip(), "km_mezzo": km_lav,
-                    "costo": costo_lav, "note": note_lav
-                }])
-                storico_df = pd.concat([storico_df, nuova_riga], ignore_index=True)
-                salva_foglio("Storico", storico_df)
-                st.rerun()
+        if not mezzi_df.empty:
+            m_nomi = dict(zip(mezzi_df["nome_mezzo"], mezzi_df["id_mezzo"]))
+            m_scelto = st.selectbox("Mezzo:", list(m_nomi.keys()))
+            d_scelta = st.date_input("Data:", value=date.today())
+            lavoro = st.text_input("Descrizione lavoro:")
+            km_lav = st.number_input("Km al momento:", min_value=0.0, value=float(mezzi_df[mezzi_df["nome_mezzo"] == m_scelto]["km_totali"].iloc[0]))
+            costo_lav = st.number_input("Costo (€):", min_value=0.0, step=5.0)
+            note_lav = st.text_input("Note:")
+            if st.button("Salva nel Libretto", type="primary"):
+                if lavoro.strip():
+                    nuovo_id_s = int(storico_df["id_storico"].apply(pulisci_numero).max() + 1) if not storico_df.empty else 1
+                    nuova_riga = pd.DataFrame([{
+                        "id_storico": nuovo_id_s, "id_mezzo": m_nomi[m_scelto],
+                        "data_intervento": d_scelta.strftime("%Y-%m-%d"),
+                        "nome_intervento": lavoro.strip(), "km_mezzo": km_lav,
+                        "costo": costo_lav, "note": note_lav
+                    }])
+                    storico_df = pd.concat([storico_df, nuova_riga], ignore_index=True)
+                    salva_foglio("Storico", storico_df)
+                    st.rerun()
+        else:
+            st.warning("⚠️ Nessun mezzo caricato. Verifica l'URL di Google Apps Script nei Secrets.")
 
 with tab3:
     st.subheader("📊 Statistiche Bici")
