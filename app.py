@@ -356,8 +356,8 @@ with tab2:
                         storico_df = pd.concat([storico_df, nuova_riga], ignore_index=True)
                         salva_foglio("Storico", storico_df)
                         st.rerun()
-        else:
-            st.warning("⚠️ Nessun mezzo caricato. Verifica che l'URL di Google Apps Script nei Secrets sia corretto e accessibile a 'Chiunque'.")
+                else:
+                    st.warning("⚠️ Nessun mezzo caricato. Verifica che l'URL di Google Apps Script nei Secrets sia corretto e accessibile a 'Chiunque'.")
 
 
     with st.expander("➕ Registra lavoro manuale"):
