@@ -3,3 +3,5 @@ pandas
 garminconnect
 python-dateutil
 requests
+openpyxl
+plotly
