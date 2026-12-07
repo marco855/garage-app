@@ -336,7 +336,7 @@ with tab1:
 
 with tab2:
         with st.expander("➕ Registra lavoro manuale"):
-        if not mezzi_df.empty:
+            if not mezzi_df.empty:
             m_nomi = dict(zip(mezzi_df["nome_mezzo"], mezzi_df["id_mezzo"]))
             m_scelto = st.selectbox("Mezzo:", list(m_nomi.keys()))
             d_scelta = st.date_input("Data:", value=date.today())
