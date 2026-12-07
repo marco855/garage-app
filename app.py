@@ -1,10 +1,11 @@
 import streamlit as st
-from streamlit_gsheets import GSheetsConnection
 import pandas as pd
+import requests
 from datetime import datetime, date
 from dateutil.relativedelta import relativedelta
 from garminconnect import Garmin
 
+# --- CONFIGURAZIONE PAGINA ---
 st.set_page_config(
     page_title="Garage Bici, Moto & Auto",
     page_icon="🏍️",
@@ -12,8 +13,10 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
+# Leggi credenziali dai Secrets di Streamlit Cloud
 GARMIN_EMAIL = st.secrets["garmin"]["email"]
 GARMIN_PASSWORD = st.secrets["garmin"]["password"]
+WEBAPP_URL = st.secrets["connections"]["gsheets"]["spreadsheet"].strip()
 
 MAPPA_SPORT_BICI = {
     'e_bike_mountain': 'CRAVE',
@@ -33,25 +36,36 @@ SCHEDA_TECNICA_TRACER = """• Modello: Yamaha Tracer 900 GT (Anno 2019)
 • Pneumatico Ant: 120/70 ZR 17 (58W) | Post: 180/55 ZR 17 (73W)
 • Mappatura Valter Palombi: livellato gas, intervento ventola a 100°C (anziché 105°C)"""
 
-conn = st.connection("gsheets", type=GSheetsConnection)
-
+# --- CONNESSIONE GOOGLE APPS SCRIPT ---
 def leggi_foglio(nome_foglio, colonne_default):
     try:
-        df = conn.read(worksheet=nome_foglio, ttl=0)
-        if df is None or df.empty or len(df.columns) == 0:
-            return pd.DataFrame(columns=colonne_default)
-        df = df.dropna(how="all")
-        for col in colonne_default:
-            if col not in df.columns:
-                df[col] = ""
-        return df[colonne_default]
-    except Exception:
-        return pd.DataFrame(columns=colonne_default)
+        resp = requests.get(WEBAPP_URL, params={"sheet": nome_foglio}, timeout=20)
+        if resp.status_code == 200:
+            data = resp.json()
+            if not data:
+                return pd.DataFrame(columns=colonne_default)
+            df = pd.DataFrame(data)
+            df = df.dropna(how="all")
+            for col in colonne_default:
+                if col not in df.columns:
+                    df[col] = ""
+            return df[colonne_default]
+    except Exception as e:
+        st.error(f"Errore lettura {nome_foglio}: {e}")
+    return pd.DataFrame(columns=colonne_default)
 
 def salva_foglio(nome_foglio, df):
-    conn.update(worksheet=nome_foglio, data=df)
-    st.cache_data.clear()
+    try:
+        df_clean = df.fillna("")
+        rows = [df_clean.columns.tolist()] + df_clean.astype(str).values.tolist()
+        payload = {"sheet": nome_foglio, "rows": rows}
+        resp = requests.post(WEBAPP_URL, json=payload, timeout=20)
+        if resp.status_code != 200:
+            st.error(f"Errore salvataggio {nome_foglio}: HTTP {resp.status_code}")
+    except Exception as e:
+        st.error(f"Errore salvataggio {nome_foglio}: {e}")
 
+# --- DEFINIZIONE COLONNE ---
 COLS_MEZZI = [
     "id_mezzo", "nome_mezzo", "tipo_mezzo", "targa", "anno", "km_totali",
     "km_acquisto", "data_acquisto", "prezzo_acquisto", "scadenza_bollo",
@@ -70,6 +84,7 @@ COLS_ATTIVITA = [
     "distanza_km", "dislivello_m"
 ]
 
+# --- INIZIALIZZAZIONE DATI AL PRIMO AVVIO ---
 def init_dati():
     df_m = leggi_foglio("Mezzi", COLS_MEZZI)
     if df_m.empty:
@@ -110,6 +125,7 @@ def init_dati():
 
 init_dati()
 
+# --- FUNZIONI UTILI ---
 def get_icona(tipo):
     t = str(tipo).upper()
     if t == "MOTO": return "🏍️"
@@ -129,6 +145,7 @@ def calcola_scadenza(data_str, label):
     if gg <= 30: return "giallo", f"{label} scade tra {gg} gg ({d.strftime('%d/%m/%Y')})"
     return "verde", f"{label}: {d.strftime('%d/%m/%Y')}"
 
+# --- SYNC GARMIN ---
 def sync_garmin(df_mezzi, df_comp, df_att):
     try:
         client = Garmin(GARMIN_EMAIL, GARMIN_PASSWORD)
@@ -192,16 +209,19 @@ def sync_garmin(df_mezzi, df_comp, df_att):
     else:
         st.info("Nessuna nuova uscita su Garmin.")
 
+# --- CARICAMENTO DATI ---
 mezzi_df = leggi_foglio("Mezzi", COLS_MEZZI)
 comp_df = leggi_foglio("Componenti", COLS_COMP)
 storico_df = leggi_foglio("Storico", COLS_STORICO)
 att_df = leggi_foglio("Attivita", COLS_ATTIVITA)
 
+# Conversioni numeriche sicure
 for c in ["id_mezzo", "anno"]: mezzi_df[c] = pd.to_numeric(mezzi_df[c], errors='coerce').fillna(0).astype(int)
 for c in ["km_totali", "km_acquisto", "prezzo_acquisto"]: mezzi_df[c] = pd.to_numeric(mezzi_df[c], errors='coerce').fillna(0.0)
 for c in ["id_componente", "id_mezzo", "soglia_km"]: comp_df[c] = pd.to_numeric(comp_df[c], errors='coerce').fillna(0).astype(int)
 comp_df["km_accumulati"] = pd.to_numeric(comp_df["km_accumulati"], errors='coerce').fillna(0.0)
 
+# --- INTESTAZIONE & PULSANTE SYNC RAPIDO ---
 col_tit, col_sync = st.columns([2, 1])
 with col_tit:
     st.title("🏍️🚲 Garage Pro")
@@ -211,6 +231,7 @@ with col_sync:
         with st.spinner("Sincronizzazione Garmin..."):
             sync_garmin(mezzi_df, comp_df, att_df)
 
+# --- AVVISI SCADENZE ---
 for _, m in mezzi_df.iterrows():
     for col_s, lbl in [("scadenza_bollo", "Bollo"), ("scadenza_revisione", "Revisione")]:
         stato, msg = calcola_scadenza(m[col_s], f"{lbl} {m['nome_mezzo']}")
@@ -223,6 +244,7 @@ if not urgenti.empty:
     txt = ", ".join([f"{r['nome_intervento']} ({m_map.get(r['id_mezzo'], '')})" for _, r in urgenti.iterrows()])
     st.error(f"🔴 **Interventi scaduti:** {txt}")
 
+# --- TABS PRINCIPALI ---
 tab1, tab2, tab3, tab4 = st.tabs(["🔧 Manutenzioni", "🛠️ Tagliandi", "📊 Uscite Bici", "➕ Nuovo Mezzo"])
 
 with tab1:
@@ -293,7 +315,7 @@ with tab1:
                             if st.button("Conferma Reset", key=f"rst_{id_c}", type="primary", use_container_width=True):
                                 oggi_str = date.today().strftime("%Y-%m-%d")
                                 comp_df.loc[comp_df["id_componente"] == id_c, ["km_accumulati", "data_ultimo_reset"]] = [0.0, oggi_str]
-                                nuovo_id_s = int(storico_df["id_storico"].max() + 1) if not storico_df.empty else 1
+                                nuovo_id_s = int(pd.to_numeric(storico_df["id_storico"], errors='coerce').max() + 1) if not storico_df.empty else 1
                                 nuova_riga_s = pd.DataFrame([{
                                     "id_storico": nuovo_id_s, "id_mezzo": id_m, "data_intervento": oggi_str,
                                     "nome_intervento": c["nome_intervento"], "km_mezzo": km_tot,
@@ -310,7 +332,7 @@ with tab2:
     if not storico_df.empty:
         m_map = dict(zip(mezzi_df["id_mezzo"], mezzi_df["nome_mezzo"]))
         vis_s = storico_df.copy()
-        vis_s["Mezzo"] = vis_s["id_mezzo"].astype(int).map(m_map)
+        vis_s["Mezzo"] = pd.to_numeric(vis_s["id_mezzo"], errors='coerce').fillna(0).astype(int).map(m_map)
         st.dataframe(vis_s[["data_intervento", "Mezzo", "nome_intervento", "km_mezzo", "costo", "note"]], use_container_width=True, hide_index=True)
 
     with st.expander("➕ Registra lavoro manuale"):
@@ -323,7 +345,7 @@ with tab2:
         note_lav = st.text_input("Note:")
         if st.button("Salva nel Libretto", type="primary"):
             if lavoro.strip():
-                nuovo_id_s = int(storico_df["id_storico"].max() + 1) if not storico_df.empty else 1
+                nuovo_id_s = int(pd.to_numeric(storico_df["id_storico"], errors='coerce').max() + 1) if not storico_df.empty else 1
                 nuova_riga = pd.DataFrame([{
                     "id_storico": nuovo_id_s, "id_mezzo": m_nomi[m_scelto],
                     "data_intervento": d_scelta.strftime("%Y-%m-%d"),
@@ -338,7 +360,7 @@ with tab3:
     st.subheader("📊 Statistiche Bici")
     if not att_df.empty:
         m_map = dict(zip(mezzi_df["id_mezzo"], mezzi_df["nome_mezzo"]))
-        att_df["Bici"] = att_df["id_mezzo"].astype(int).map(m_map)
+        att_df["Bici"] = pd.to_numeric(att_df["id_mezzo"], errors='coerce').fillna(0).astype(int).map(m_map)
         att_df["distanza_km"] = pd.to_numeric(att_df["distanza_km"], errors='coerce').fillna(0)
         att_df["dislivello_m"] = pd.to_numeric(att_df["dislivello_m"], errors='coerce').fillna(0)
 
