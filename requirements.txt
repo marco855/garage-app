@@ -1,7 +1,6 @@
 streamlit
-pandas
-garminconnect
-python-dateutil
 requests
-openpyxl
-plotly
+pandas
+python-dateutil
+garminconnect
+
